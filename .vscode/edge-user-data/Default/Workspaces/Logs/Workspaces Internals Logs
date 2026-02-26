@@ -1,0 +1,4 @@
+{"logTime": "0210/100521", {"lineNo":0,"logLevel":2,"message":"MaybeOrchestrateMigration: MaybeOrchestrateMigration","source":"Workspace Migration","timestamp":"2026-02-10T10:05:21.316Z"}}
+{"logTime": "0210/100521", {"lineNo":0,"logLevel":2,"message":"Migrate_FeatureCheck: Migrate_FeatureCheck","source":"Workspace Migration","timestamp":"2026-02-10T10:05:21.316Z"}}
+{"logTime": "0210/100521", {"lineNo":0,"logLevel":2,"message":"Migrate_FeatureCheck: Spaceworks not enabled, ineligible for migration","source":"Workspace Migration","timestamp":"2026-02-10T10:05:21.317Z"}}
+{"logTime": "0210/100521", {"lineNo":0,"logLevel":2,"message":"MaybeOrchestrateMigration: ~MaybeOrchestrateMigration","source":"Workspace Migration","timestamp":"2026-02-10T10:05:21.317Z"}}

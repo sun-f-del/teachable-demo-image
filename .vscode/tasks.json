@@ -1,0 +1,64 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Start Python HTTP Server",
+      "type": "shell",
+      "command": "py -3 -m http.server 8000",
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": {
+        "owner": "custom",
+        "pattern": [],
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^",
+          "endsPattern": "$^"
+        }
+      }
+    },
+    {
+      "label": "Start http-server (npm)",
+      "type": "shell",
+      "command": "npx http-server -c-1 . -p 8000",
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": {
+        "owner": "custom",
+        "pattern": [],
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^",
+          "endsPattern": "$^"
+        }
+      }
+    }
+    ,
+    {
+      "label": "Open in Browser",
+      "type": "shell",
+      "command": "cmd /c start http://localhost:8000",
+      "presentation": {
+        "reveal": "silent",
+        "panel": "shared"
+      }
+    }
+    ,
+    {
+      "label": "Start Server And Open",
+      "dependsOn": [
+        "Start Python HTTP Server",
+        "Open in Browser"
+      ],
+      "runOptions": {
+        "runOn": "folderOpen"
+      }
+    }
+  ]
+}

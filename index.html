@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Teachable Machine Image Model（No Webcam）</title>
+  <style>
+    body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Helvetica Neue', Arial; padding: 18px; }
+    #webcam-container canvas { max-width: 100%; }
+    #label-container div { margin: 6px 0; font-size: 16px; }
+    button { padding: 8px 12px; font-size: 15px; }
+    #error-container { margin-top: 12px; color: #b00020; font-size: 14px; }
+    #image-container { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-top: 10px; }
+    .thumb { max-width: 100%; border: 1px solid #ddd; display: block; }
+    .dropzone { border: 2px dashed #999; padding: 14px; border-radius: 8px; background: #fafafa; }
+    .dropzone.dragover { border-color: #2d7; background: #f0fff4; }
+    .result-block { margin-top: 8px; font-size: 14px; }
+    .top { font-weight: bold; margin-bottom: 6px; }
+    .prob-row { margin: 6px 0; }
+    .bar-outer { height: 10px; background: #eee; border-radius: 6px; overflow: hidden; }
+    .bar-inner { height: 100%; width: 0; transition: width .25s ease; background: #9aa0a6; position: relative; }
+    .bar-inner.high { box-shadow: 0 0 0 2px #2e7d32 inset; }
+    .bar-val { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); color: #fff; font-size: 12px; }
+    .progress { height: 8px; background: #eee; border-radius: 6px; overflow: hidden; }
+    .progress-bar { height: 100%; width: 0; background: #4caf50; transition: width .2s ease; }
+    .indeterminate .progress-bar { width: 30%; animation: indet 1.2s linear infinite; background: #4caf50; }
+    @keyframes indet { 0% { transform: translateX(-100%);} 100% { transform: translateX(300%);} }
+    .file-block { border: 1px solid #e3e3e3; border-radius: 8px; padding: 8px; background: #fff; }
+    .file-block .name { font-size: 13px; color: #555; margin: 6px 0; }
+    .perclass { margin-top: 16px; }
+    .class-section { border: 1px solid #ddd; border-radius: 8px; padding: 10px; margin-bottom: 12px; background: #fff; }
+    .class-header { font-weight: 600; margin-bottom: 8px; }
+    .class-dropzone { border: 2px dashed #999; padding: 10px; border-radius: 8px; background: #fafafa; }
+    .class-dropzone.dragover { border-color: #2d7; background: #f0fff4; }
+    .class-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin-top: 8px; }
+    .match { font-size: 12px; margin: 6px 0; }
+    .match.ok { color: #2e7d32; }
+    .match.bad { color: #b00020; }
+    .card-actions { margin-top: 6px; display: flex; gap: 8px; }
+    .card-actions button { font-size: 12px; padding: 4px 8px; }
+  </style>
+</head>
+<body>
+  <h2>Teachable Machine Image Model（No Webcam）</h2>
+  <section id="flow-guide" class="guide">
+    <div class="guide-summary">一句話總覽：這是一個影像分類模型，用「已標註類別的圖片」訓練，模型學到每類的視覺特徵；新圖片進來後，輸出對各類的機率百分比。</div>
+    <details open>
+      <summary>流程說明（點我展開/收合）</summary>
+      <div class="guide-body">
+        <h3>一、左側：資料是怎麼被「教給模型」的</h3>
+        <p>這就是監督式學習（Supervised Learning）的核心：每張圖片都有正確的類別標註，模型從中學到「這種外觀 → 對應這個類別」。</p>
+        <div class="guide-box">
+          <div>目前模型的類別：</div>
+          <ul id="guide-label-list"></ul>
+          <div class="hint">（上列為模型中存在的類別名稱；實際訓練時，每類會有多張已標註的圖片）</div>
+        </div>
+
+        <h3>二、模型在訓練時，實際「學了什麼」？</h3>
+        <p>模型不是在記「照片本身」，而是在學「視覺特徵（Features）」並把它們轉成數值向量，如：</p>
+        <ul>
+          <li>顏色分佈（例：偏綠、偏膚色）</li>
+          <li>紋理（晶體、裂紋、顆粒感）</li>
+          <li>形狀輪廓（圓潤 / 銳利）</li>
+          <li>明暗對比、邊緣密度</li>
+        </ul>
+
+        <h3>三、中間 Training（訓練）在做什麼</h3>
+        <ol>
+          <li>圖片前處理：縮放尺寸、正規化、（可選）資料增強</li>
+          <li>特徵萃取（常見 CNN）：淺層抓邊緣/角度，中層抓紋理/形狀，深層抓整體外觀</li>
+          <li>計算誤差：預測 vs 正確標籤，得到 loss</li>
+          <li>反向調整：微調權重，重複多個 epochs 直到收斂</li>
+        </ol>
+
+        <h3>四、右側 Preview：模型如何判斷一張新圖</h3>
+        <p>把新圖片轉成特徵向量，分別評估「像不像每個類別」，用 Softmax 得到機率分佈；本頁下方的長條圖即顯示各類的機率。</p>
+      </div>
+    </details>
+  </section>
+  <p>
+    <span style="color:#666;font-size:13px">模型載入後可直接上傳各類別圖片與目標圖片進行相似度比對。</span>
+  </p>
+  <p>
+    預期類別（可輸入 2 個，供比對）：
+    <input type="text" id="expect1" placeholder="類別1" style="width:120px" />
+    <input type="text" id="expect2" placeholder="類別2" style="width:120px" />
+    <button type="button" id="applyExpectBtn">套用</button>
+    <span id="expectStatus" style="margin-left:8px;color:#666;font-size:13px"></span>
+    <span style="margin-left:16px;color:#666;font-size:13px">
+      顯示選項：
+      <label style="margin-left:6px"><input type="checkbox" id="onlySameToggle" /> 只顯示同類比（隱藏分類長條）</label>
+    </span>
+  </p>
+  <div id="model-status" class="result-block"></div>
+  <div id="label-container"></div>
+  <div id="perclass-container" class="perclass"></div>
+  <hr />
+  <section id="analysis-section">
+    <h3>五、類別分析</h3>
+    <p>
+      <button type="button" id="analyzeBtn" disabled>執行類別分析</button>
+      <span id="anlStatus" style="margin-left:8px;color:#666;font-size:13px"></span>
+    </p>
+    <div id="classAnalysis"></div>
+    <p style="margin-top:8px">
+      <button type="button" id="matrixBtn" disabled>顯示混淆矩陣</button>
+      <button type="button" id="exportBtn" disabled>匯出分析 CSV</button>
+    </p>
+  </section>
+  <section id="target-section" style="margin-top:16px">
+    <h3>六、目標比對（與各類別差異性）</h3>
+    <p>
+      <input type="file" id="targetInput" accept="image/*" multiple disabled />
+    </p>
+    <p style="margin:6px 0">
+      比對模式：
+      <select id="cmpMode" disabled>
+        <option value="same" selected>只同類別比</option>
+        <option value="all">與全部類別比</option>
+      </select>
+      <span style="margin-left:8px"></span>
+      比對類別：
+      <select id="cmpClass" disabled>
+        <option value="">（自動：使用目標圖片的 TOP 類別）</option>
+      </select>
+    </p>
+    <div id="targetDrop" class="dropzone" aria-disabled="true" title="請先完成類別分析後再上傳目標資料">拖曳目標圖片到此處</div>
+    <div id="targetGrid" class="class-grid"></div>
+  </section>
+  <div id="error-container" role="alert" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+  <script>
+    // 使用 Teachable Machine 的雲端分享連結：
+    // 若要改為本機匯出模型，請把 MODEL_BASE 換成 './my_model/'
+    const MODEL_BASE = 'https://teachablemachine.withgoogle.com/models/objR0xVwz/';
+    const THRESHOLD = 0.8;
+    const SIM_MATCH_THRESHOLD = 0.85; // 同類比視為相符的相似度門檻
+    const classColors = new Map();
+
+    function colorForClass(name) {
+      if (classColors.has(name)) return classColors.get(name);
+      // Deterministic pastel palette based on hash of name
+      let hash = 0;
+      for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+      const hue = hash % 360;
+      const color = `hsl(${hue}, 60%, 55%)`;
+      classColors.set(name, color);
+      return color;
+    }
+
+    let model, labelContainer, maxPredictions;
+    let expectedClasses = []; // 由輸入或網址參數提供的預期類別（最多 2 個）
+    let modelLabels = [];
+    const aliasMap = new Map(); // 顯示別名：原始類別名稱 -> 自訂顯示名稱
+    const perClassStore = new Map(); // className -> { samples: [{vec, topClass, topProb, ok}], meanVec: number[], n: number }
+    let showClassificationBars = true; // 是否顯示分類長條
+
+    async function init() {
+      const modelURL = MODEL_BASE + 'model.json';
+      const metadataURL = MODEL_BASE + 'metadata.json';
+
+      try {
+        showModelProgress('loading');
+        model = await tmImage.load(modelURL, metadataURL);
+      } catch (err) {
+        showError('載入模型失敗：請確認 my_model 資料夾是否存在，且包含 model.json / metadata.json');
+        showModelProgress('error');
+        console.error(err);
+        return;
+      }
+      maxPredictions = model.getTotalClasses();
+
+      labelContainer = document.getElementById('label-container');
+      labelContainer.innerHTML = '';
+      // 不預先建立項目；改為每張圖片建立自己的結果區塊
+
+      // 只有載入模型後，才允許後續分析
+      document.getElementById('analyzeBtn').disabled = false;
+      showModelProgress('done');
+      showError('模型載入完成，請先上傳各類別圖片，再上傳目標圖片比對相似度。');
+
+      // 初始化預期類別輸入（從網址參數讀取）
+      initExpectedFromQuery();
+      updateExpectStatus();
+
+      // 建立每個類別的上傳區
+      try {
+        const labels = (typeof model.getClassLabels === 'function') ? model.getClassLabels() : null;
+        if (labels && Array.isArray(labels) && labels.length) {
+          modelLabels = labels.slice();
+          syncAliasesFromExpected();
+          renderPerClassUpload(labels);
+          renderGuideLabels(labels);
+        }
+      } catch (_) { /* 如果沒有 getClassLabels 就略過 */ }
+    }
+
+    document.addEventListener('DOMContentLoaded', init);
+    document.getElementById('applyExpectBtn').addEventListener('click', () => {
+      const e1 = (document.getElementById('expect1').value || '').trim();
+      const e2 = (document.getElementById('expect2').value || '').trim();
+      expectedClasses = [e1, e2].filter(Boolean).slice(0, 2);
+      syncAliasesFromExpected();
+      refreshClassHeaders();
+      updateExpectStatus();
+    });
+    const onlySameToggle = document.getElementById('onlySameToggle');
+    if (onlySameToggle) {
+      onlySameToggle.addEventListener('change', (e) => {
+        // 勾選代表僅顯示同類比（隱藏分類長條）
+        showClassificationBars = !e.target.checked;
+      });
+    }
+    document.getElementById('fileInput').addEventListener('change', async (e) => {
+      if (!model) {
+        showError('請先點「載入模型」，再選擇圖片。');
+        return;
+      }
+      const files = e.target.files;
+      if (!files || !files.length) return;
+      await handleFiles(files);
+    });
+
+    // 類別分析與目標比對事件
+    document.getElementById('analyzeBtn').addEventListener('click', analyzeClasses);
+    document.getElementById('matrixBtn').addEventListener('click', renderConfusionMatrix);
+    document.getElementById('exportBtn').addEventListener('click', exportAnalysisCSV);
+    document.getElementById('targetInput').addEventListener('change', async (e) => {
+      const files = e.target.files;
+      if (!files || !files.length) return;
+      await handleTargetFiles(files);
+    });
+    ['change'].forEach(evt => {
+      const modeSel = document.getElementById('cmpMode');
+      const clsSel = document.getElementById('cmpClass');
+      if (modeSel) modeSel.addEventListener(evt, ()=>{});
+      if (clsSel) clsSel.addEventListener(evt, ()=>{});
+    });
+
+    // 拖放支援
+    const dropzone = document.getElementById('image-container');
+    ['dragenter','dragover'].forEach(evt => {
+      dropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropzone.classList.add('dragover');
+      });
+    });
+    ['dragleave','drop'].forEach(evt => {
+      dropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropzone.classList.remove('dragover');
+      });
+    });
+    dropzone.addEventListener('drop', async (e) => {
+      if (!model) {
+        showError('請先點「載入模型」，再拖曳圖片。');
+        return;
+      }
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (!files || !files.length) return;
+      await handleFiles(files);
+    });
+
+    async function handleFiles(fileList) {
+      const imgContainer = document.getElementById('image-container');
+      for (const file of fileList) {
+        try {
+          const wrapper = document.createElement('div');
+          wrapper.className = 'file-block';
+          const nameEl = document.createElement('div');
+          nameEl.className = 'name';
+          nameEl.textContent = file.name + (file.type ? ` (${file.type})` : '');
+          const prog = createProgressBar('讀取圖片中...');
+          const img = document.createElement('img');
+          img.className = 'thumb';
+          img.style.display = 'none';
+          const matchEl = document.createElement('div');
+          matchEl.className = 'match';
+          const actions = createCardActions(wrapper, img, expectedClasses);
+          wrapper.appendChild(nameEl);
+          wrapper.appendChild(prog.container);
+          wrapper.appendChild(img);
+          wrapper.appendChild(matchEl);
+          wrapper.appendChild(actions);
+          imgContainer.appendChild(wrapper);
+
+          const reader = new FileReader();
+          reader.onprogress = (e) => {
+            if (e.lengthComputable) {
+              const percent = Math.min(100, Math.round((e.loaded / e.total) * 100));
+              prog.set(percent);
+            } else {
+              prog.setIndeterminate(true);
+            }
+          };
+          reader.onload = async () => {
+            prog.set(100);
+            img.src = reader.result;
+            img.onload = async () => {
+              img.style.display = 'block';
+              prog.setIndeterminate(true);
+              prog.setLabel('預測中...');
+              const prediction = await model.predict(img);
+              clearResultBlocks(wrapper);
+              renderResultBlock(img, prediction, wrapper);
+              // 若有設定預期類別，顯示是否相符（TOP 命中其中之一）
+              if (expectedClasses && expectedClasses.length) {
+                const top = [...prediction].sort((a,b)=>b.probability-a.probability)[0];
+                const ok = expectedClasses.includes(top.className);
+                matchEl.textContent = ok ? `與預期相符：${top.className} (${(top.probability*100).toFixed(1)}%)` : `不相符（預測：${top.className} ${(top.probability*100).toFixed(1)}%）`;
+                matchEl.className = 'match ' + (ok ? 'ok' : 'bad');
+              } else {
+                matchEl.textContent = '';
+              }
+              prog.setIndeterminate(false);
+              prog.set(100);
+              prog.setLabel('完成');
+            };
+            img.onerror = () => {
+              showError('圖片載入失敗，請換一張試試。');
+              prog.setIndeterminate(false);
+              prog.set(0);
+              prog.setLabel('失敗');
+            };
+          };
+          reader.onerror = () => {
+            showError('讀取圖片時發生錯誤。');
+            prog.setIndeterminate(false);
+            prog.set(0);
+            prog.setLabel('失敗');
+          };
+          reader.readAsDataURL(file);
+        } catch (err) {
+          showError('處理圖片時發生錯誤：' + (err && err.message ? err.message : '未知錯誤'));
+          console.error(err);
+        }
+      }
+    }
+
+    function renderResultBlock(imgEl, prediction, targetEl) {
+      const block = document.createElement('div');
+      block.className = 'result-block';
+      const top = [...prediction].sort((a,b)=>b.probability-a.probability)[0];
+      block.innerHTML = `<div class="top">TOP: ${displayName(top.className)} (${(top.probability*100).toFixed(1)}%)</div>`;
+      const sorted = [...prediction].sort((a,b)=>b.probability-a.probability);
+      for (let i = 0; i < sorted.length; i++) {
+        const p = sorted[i];
+        const row = document.createElement('div');
+        row.className = 'prob-row';
+        const label = document.createElement('div');
+        label.style.marginBottom = '4px';
+        label.textContent = `${displayName(p.className)}`;
+        const outer = document.createElement('div');
+        outer.className = 'bar-outer';
+        const inner = document.createElement('div');
+        inner.className = 'bar-inner' + (p.probability >= THRESHOLD ? ' high' : '');
+        inner.style.width = Math.round(p.probability * 100) + '%';
+        inner.style.background = colorForClass(p.className);
+        const val = document.createElement('span');
+        val.className = 'bar-val';
+        val.textContent = `${(p.probability * 100).toFixed(1)}%`;
+        inner.appendChild(val);
+        outer.appendChild(inner);
+        row.appendChild(label);
+        row.appendChild(outer);
+        block.appendChild(row);
+      }
+      (targetEl || labelContainer).appendChild(block);
+    }
+
+    function renderPerClassUpload(labels) {
+      const container = document.getElementById('perclass-container');
+      container.innerHTML = '';
+      labels.forEach((cls) => {
+        const section = document.createElement('div');
+        section.className = 'class-section';
+        const header = document.createElement('div');
+        header.className = 'class-header';
+        header.textContent = `類別：${displayName(cls)}`;
+        header.dataset.className = cls;
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/*';
+        input.multiple = true;
+        input.style.marginRight = '8px';
+        const dz = document.createElement('div');
+        dz.className = 'class-dropzone';
+        dz.textContent = '拖曳圖片到此處或使用上方選擇檔案';
+        dz.dataset.className = cls;
+        const grid = document.createElement('div');
+        grid.className = 'class-grid';
+        section.appendChild(header);
+        section.appendChild(input);
+        section.appendChild(dz);
+        section.appendChild(grid);
+        container.appendChild(section);
+
+        input.addEventListener('change', async (e) => {
+          if (!model) return showError('請先載入模型。');
+          const files = e.target.files;
+          if (!files || !files.length) return;
+          await handleFilesForClass(cls, files, grid);
+        });
+
+        ['dragenter','dragover'].forEach(evt => {
+          dz.addEventListener(evt, (e) => { e.preventDefault(); e.stopPropagation(); dz.classList.add('dragover'); });
+        });
+        ['dragleave','drop'].forEach(evt => {
+          dz.addEventListener(evt, (e) => { e.preventDefault(); e.stopPropagation(); dz.classList.remove('dragover'); });
+        });
+        dz.addEventListener('drop', async (e) => {
+          if (!model) return showError('請先載入模型。');
+          const files = e.dataTransfer && e.dataTransfer.files;
+          if (!files || !files.length) return;
+          await handleFilesForClass(cls, files, grid);
+        });
+      });
+    }
+
+    async function handleFilesForClass(className, fileList, targetGrid) {
+      for (const file of fileList) {
+        try {
+          const wrapper = document.createElement('div');
+          wrapper.className = 'file-block';
+          const nameEl = document.createElement('div');
+          nameEl.className = 'name';
+          nameEl.textContent = file.name + (file.type ? ` (${file.type})` : '');
+          const prog = createProgressBar('讀取圖片中...');
+          const img = document.createElement('img');
+          img.className = 'thumb';
+          img.style.display = 'none';
+          const matchEl = document.createElement('div');
+          matchEl.className = 'match';
+          const actions = createCardActions(wrapper, img, className);
+          wrapper.appendChild(nameEl);
+          wrapper.appendChild(prog.container);
+          wrapper.appendChild(img);
+          wrapper.appendChild(matchEl);
+          wrapper.appendChild(actions);
+          targetGrid.appendChild(wrapper);
+
+          const reader = new FileReader();
+          reader.onprogress = (e) => {
+            if (e.lengthComputable) {
+              const percent = Math.min(100, Math.round((e.loaded / e.total) * 100));
+              prog.set(percent);
+            } else {
+              prog.setIndeterminate(true);
+            }
+          };
+          reader.onload = async () => {
+            prog.set(100);
+            img.src = reader.result;
+            img.onload = async () => {
+              img.style.display = 'block';
+              prog.setIndeterminate(true);
+              prog.setLabel('預測中...');
+              const prediction = await model.predict(img);
+              const top = [...prediction].sort((a,b)=>b.probability-a.probability)[0];
+              const vec = toVector(prediction);
+              const store = ensureClassStore(className);
+              // 使用同類原型相似度來判斷是否相符（優先於 TOP 類別）
+              let sim = 0;
+              if (store.meanVec) sim = cosineSim(vec, store.meanVec);
+              const ok = sim >= SIM_MATCH_THRESHOLD;
+              matchEl.textContent = ok
+                ? `與同類別相符：${displayName(className)}（相似度 ${(sim*100).toFixed(1)}%）`
+                : `不相符（相似度 ${(sim*100).toFixed(1)}%；預測：${displayName(top.className)} ${(top.probability*100).toFixed(1)}%）`;
+              matchEl.className = 'match ' + (ok ? 'ok' : 'bad');
+              // 在該卡片下方也畫出長條（可選）
+              clearResultBlocks(wrapper);
+              if (showClassificationBars) {
+                renderResultBlock(img, prediction, wrapper);
+              }
+
+              // 收集樣本向量（使用 softmax 機率向量）並更新原型
+              try {
+                store.samples.push({ vec, topClass: top.className, topProb: top.probability, ok });
+                // 即時更新本類平均原型（Running Mean）
+                if (!store.meanVec) {
+                  store.meanVec = vec.slice();
+                  store.n = 1;
+                } else {
+                  const n = store.n;
+                  for (let i=0;i<store.meanVec.length;i++) {
+                    store.meanVec[i] = (store.meanVec[i]*n + vec[i])/(n+1);
+                  }
+                  store.n = n+1;
+                }
+                // 顯示與同類原型的相似度
+                sim = cosineSim(vec, store.meanVec);
+                const comp = document.createElement('div');
+                comp.className = 'result-block';
+                comp.innerHTML = `<div class="top">與同類別（${displayName(className)}）原型的相似度 / 差異</div>`;
+                appendSameClassDiff(comp, className, sim);
+                wrapper.appendChild(comp);
+              } catch(_) {}
+              prog.setIndeterminate(false);
+              prog.set(100);
+              prog.setLabel('完成');
+            };
+            img.onerror = () => { showError('圖片載入失敗，請換一張試試。'); prog.setIndeterminate(false); prog.set(0); prog.setLabel('失敗'); };
+          };
+          reader.onerror = () => { showError('讀取圖片時發生錯誤。'); prog.setIndeterminate(false); prog.set(0); prog.setLabel('失敗'); };
+          reader.readAsDataURL(file);
+        } catch (err) {
+          showError('處理圖片時發生錯誤：' + (err && err.message ? err.message : '未知錯誤'));
+          console.error(err);
+        }
+      }
+    }
+
+    function createCardActions(wrapper, img, expectClassOrClasses) {
+      const bar = document.createElement('div');
+      bar.className = 'card-actions';
+      const btnRe = document.createElement('button');
+      btnRe.type = 'button';
+      btnRe.textContent = '重新預測';
+      const btnDel = document.createElement('button');
+      btnDel.type = 'button';
+      btnDel.textContent = '刪除';
+      btnRe.addEventListener('click', async () => {
+        if (!model || !img.src) return;
+        try {
+          const prediction = await model.predict(img);
+          clearResultBlocks(wrapper);
+          if (showClassificationBars) {
+            renderResultBlock(img, prediction, wrapper);
+          }
+          // 若這張卡片有類別資訊（在同類區塊中），優先用同類原型相似度判斷
+          const header = wrapper.closest('.class-section')?.querySelector('.class-header');
+          const cls = header && header.dataset.className;
+          const matchEl = wrapper.querySelector('.match');
+          if (matchEl && cls) {
+            const vec = toVector(prediction);
+            const store = ensureClassStore(cls);
+            if (!store.meanVec) {
+              store.meanVec = vec.slice(); store.n = 1;
+            } else {
+              const n = store.n; for (let i=0;i<store.meanVec.length;i++) store.meanVec[i] = (store.meanVec[i]*n + vec[i])/(n+1); store.n = n+1;
+            }
+            const sim = cosineSim(vec, store.meanVec);
+            const ok = sim >= SIM_MATCH_THRESHOLD;
+            matchEl.textContent = ok ? `與同類別相符：${displayName(cls)}（相似度 ${(sim*100).toFixed(1)}%）`
+                                     : `不相符（相似度 ${(sim*100).toFixed(1)}%）`;
+            matchEl.className = 'match ' + (ok ? 'ok' : 'bad');
+            // 顯示同類比條
+            const comp = document.createElement('div');
+            comp.className = 'result-block';
+            comp.innerHTML = `<div class="top">與同類別（${displayName(cls)}）原型的相似度 / 差異</div>`;
+            appendSameClassDiff(comp, cls, sim);
+            wrapper.appendChild(comp);
+          }
+        } catch (err) {
+          console.error(err);
+          showError('重新預測時發生錯誤。');
+        }
+      });
+      btnDel.addEventListener('click', () => {
+        wrapper.remove();
+      });
+      bar.appendChild(btnRe);
+      bar.appendChild(btnDel);
+      return bar;
+    }
+
+    function clearResultBlocks(wrapper) {
+      const blocks = wrapper.querySelectorAll('.result-block');
+      blocks.forEach(b => b.remove());
+    }
+
+    function createProgressBar(labelText) {
+      const container = document.createElement('div');
+      const label = document.createElement('div');
+      label.style.fontSize = '13px';
+      label.style.color = '#666';
+      label.style.margin = '4px 0';
+      label.textContent = labelText || '';
+      const prog = document.createElement('div');
+      prog.className = 'progress';
+      const bar = document.createElement('div');
+      bar.className = 'progress-bar';
+      prog.appendChild(bar);
+      container.appendChild(label);
+      container.appendChild(prog);
+      return {
+        container,
+        set: (p) => { bar.style.width = (p || 0) + '%'; },
+        setIndeterminate: (on) => { prog.className = on ? 'progress indeterminate' : 'progress'; },
+        setLabel: (t) => { label.textContent = t; }
+      };
+    }
+
+    function showModelProgress(state) {
+      const ms = document.getElementById('model-status');
+      ms.innerHTML = '';
+      const pb = createProgressBar('載入模型中...');
+      ms.appendChild(pb.container);
+      if (state === 'loading') {
+        pb.setIndeterminate(true);
+      } else if (state === 'done') {
+        pb.setIndeterminate(false);
+        pb.set(100);
+        pb.setLabel('模型載入完成');
+      } else if (state === 'error') {
+        pb.setIndeterminate(false);
+        pb.set(0);
+        pb.setLabel('模型載入失敗');
+      }
+    }
+
+    // 單張圖片的舊版 render 已改為 per-image 區塊 renderResultBlock
+
+    function showError(message) {
+      var el = document.getElementById('error-container');
+      if (el) el.textContent = message || '';
+    }
+
+    function renderGuideLabels(labels) {
+      const ul = document.getElementById('guide-label-list');
+      if (!ul) return;
+      ul.innerHTML = '';
+      labels.forEach((lbl, idx) => {
+        const li = document.createElement('li');
+        li.textContent = `${idx + 1}. ${displayName(lbl)}`;
+        ul.appendChild(li);
+      });
+    }
+
+    // 支援從網址參數傳入 ?cls1=類別1&cls2=類別2
+    function initExpectedFromQuery() {
+      try {
+        const url = new URL(window.location.href);
+        const c1 = (url.searchParams.get('cls1') || '').trim();
+        const c2 = (url.searchParams.get('cls2') || '').trim();
+        expectedClasses = [c1, c2].filter(Boolean).slice(0, 2);
+        if (expectedClasses[0]) document.getElementById('expect1').value = expectedClasses[0];
+        if (expectedClasses[1]) document.getElementById('expect2').value = expectedClasses[1];
+        syncAliasesFromExpected();
+        refreshClassHeaders();
+      } catch (_) {}
+    }
+
+    function updateExpectStatus() {
+      const el = document.getElementById('expectStatus');
+      if (!el) return;
+      if (expectedClasses && expectedClasses.length) {
+        el.textContent = `目前預期：${expectedClasses.join(' / ')}（僅變更顯示名稱，不影響模型分類）`;
+      } else {
+        el.textContent = '（未設定預期類別）';
+      }
+    }
+
+    function displayName(cls) {
+      return aliasMap.get(cls) || cls;
+    }
+
+    function syncAliasesFromExpected() {
+      aliasMap.clear();
+      if (!modelLabels || !modelLabels.length) return;
+      // 依目前模型標籤順序，套用 1:1 顯示別名
+      for (let i = 0; i < modelLabels.length; i++) {
+        const src = modelLabels[i];
+        const alias = (expectedClasses && expectedClasses[i]) ? expectedClasses[i] : null;
+        if (alias) aliasMap.set(src, alias);
+      }
+    }
+
+    function refreshClassHeaders() {
+      const headers = document.querySelectorAll('.class-section .class-header');
+      headers.forEach(h => {
+        const cls = h.dataset.className || h.textContent.replace(/^類別：/, '');
+        if (cls) h.textContent = `類別：${displayName(cls)}`;
+      });
+    }
+
+    // ---------- 類別分析與比對 ----------
+    function ensureClassStore(cls) {
+      if (!perClassStore.has(cls)) perClassStore.set(cls, { samples: [], meanVec: null, n: 0 });
+      return perClassStore.get(cls);
+    }
+
+    function toVector(prediction) {
+      // 依模型標籤順序產生數值向量
+      const labels = modelLabels && modelLabels.length ? modelLabels : prediction.map(p => p.className);
+      const map = new Map(prediction.map(p => [p.className, p.probability]));
+      return labels.map(l => map.get(l) || 0);
+    }
+
+    function cosineSim(a, b) {
+      let dot = 0, na = 0, nb = 0;
+      for (let i = 0; i < a.length; i++) { dot += a[i]*b[i]; na += a[i]*a[i]; nb += b[i]*b[i]; }
+      if (!na || !nb) return 0;
+      return dot / (Math.sqrt(na) * Math.sqrt(nb));
+    }
+
+    function appendSameClassDiff(comp, cls, sim) {
+      const rowSim = document.createElement('div');
+      rowSim.className = 'prob-row';
+      const labelSim = document.createElement('div');
+      labelSim.style.marginBottom = '4px';
+      labelSim.textContent = `${displayName(cls)}：相似度 ${(sim*100).toFixed(1)}%`;
+      const outerSim = document.createElement('div');
+      outerSim.className = 'bar-outer';
+      const innerSim = document.createElement('div');
+      innerSim.className = 'bar-inner';
+      innerSim.style.width = Math.round(sim * 100) + '%';
+      innerSim.style.background = colorForClass(cls);
+      const valSim = document.createElement('span');
+      valSim.className = 'bar-val';
+      valSim.textContent = `${(sim*100).toFixed(1)}%`;
+      innerSim.appendChild(valSim);
+      outerSim.appendChild(innerSim);
+      rowSim.appendChild(labelSim);
+      rowSim.appendChild(outerSim);
+      comp.appendChild(rowSim);
+
+      const diff = Math.max(0, 1 - sim);
+      const rowDiff = document.createElement('div');
+      rowDiff.className = 'prob-row';
+      const labelDiff = document.createElement('div');
+      labelDiff.style.marginBottom = '4px';
+      labelDiff.textContent = `${displayName(cls)}：差異 ${(diff*100).toFixed(1)}%`;
+      const outerDiff = document.createElement('div');
+      outerDiff.className = 'bar-outer';
+      const innerDiff = document.createElement('div');
+      innerDiff.className = 'bar-inner';
+      innerDiff.style.width = Math.round(diff * 100) + '%';
+      innerDiff.style.background = '#9aa0a6';
+      const valDiff = document.createElement('span');
+      valDiff.className = 'bar-val';
+      valDiff.textContent = `${(diff*100).toFixed(1)}%`;
+      innerDiff.appendChild(valDiff);
+      outerDiff.appendChild(innerDiff);
+      rowDiff.appendChild(labelDiff);
+      rowDiff.appendChild(outerDiff);
+      comp.appendChild(rowDiff);
+    }
+
+    function analyzeClasses() {
+      const status = document.getElementById('anlStatus');
+      const panel = document.getElementById('classAnalysis');
+      panel.innerHTML = '';
+      status.textContent = '';
+
+      // 檢查是否每個類別都有至少 1 張樣本
+      const need = (modelLabels || []).slice();
+      const missing = need.filter(c => !perClassStore.get(c) || !(perClassStore.get(c).samples || []).length);
+      if (missing.length) {
+        status.textContent = `尚有類別未上傳樣本：${missing.join('、')}（請先各類別上傳照片）`;
+        return;
+      }
+      status.textContent = '計算中...';
+
+      // 計算每類平均向量與統計
+      need.forEach(cls => {
+        const store = ensureClassStore(cls);
+        const n = store.samples.length;
+        const dim = store.samples[0].vec.length;
+        const mean = new Array(dim).fill(0);
+        let okCnt = 0;
+        store.samples.forEach(s => {
+          for (let i=0;i<dim;i++) mean[i]+=s.vec[i];
+          if (s.ok) okCnt++;
+        });
+        for (let i=0;i<dim;i++) mean[i]/=n;
+        store.meanVec = mean;
+        store.n = n;
+
+        const avgSorted = mean.map((v,i)=>({className:modelLabels[i], p:v}))
+                              .sort((a,b)=>b.p-a.p).slice(0,3);
+        const sec = document.createElement('div');
+        sec.className = 'class-section';
+        sec.innerHTML = `<div class="class-header">${displayName(cls)}：樣本 ${n} 張，Top-1 準確率 ${(okCnt*100/n).toFixed(1)}%</div>`;
+        const info = document.createElement('div');
+        info.className = 'result-block';
+        info.innerHTML = `平均機率前 3 名：` + avgSorted.map(x=>`${displayName(x.className)} ${(x.p*100).toFixed(1)}%`).join('、 ');
+        sec.appendChild(info);
+        panel.appendChild(sec);
+      });
+
+      // 類別之間的相似度
+      const simSec = document.createElement('div');
+      simSec.className = 'class-section';
+      const lines = [];
+      for (let i=0;i<need.length;i++) {
+        for (let j=i+1;j<need.length;j++) {
+          const a = perClassStore.get(need[i]).meanVec;
+          const b = perClassStore.get(need[j]).meanVec;
+          const s = cosineSim(a,b);
+          lines.push(`${displayName(need[i])} vs ${displayName(need[j])}：相似度 ${(s*100).toFixed(1)}%（差異 ${(100 - s*100).toFixed(1)}%）`);
+        }
+      }
+      simSec.innerHTML = `<div class="class-header">類別兩兩相似度</div><div class="result-block">${lines.join('<br/>')}</div>`;
+      panel.appendChild(simSec);
+
+      // 啟用目標比對上傳
+      const ta = document.getElementById('targetInput');
+      ta.disabled = false;
+      const td = document.getElementById('targetDrop');
+      td.removeAttribute('aria-disabled');
+      const modeSel = document.getElementById('cmpMode');
+      const clsSel = document.getElementById('cmpClass');
+      if (modeSel) modeSel.disabled = false;
+      if (clsSel) { clsSel.disabled = false; populateCompareClassOptions(); }
+      document.getElementById('matrixBtn').disabled = false;
+      document.getElementById('exportBtn').disabled = false;
+      status.textContent = '分析完成。可以上傳目標資料進行比對。';
+    }
+
+    async function handleTargetFiles(fileList) {
+      // 需要已有 meanVec
+      const need = (modelLabels || []).slice();
+      const ready = need.every(c => perClassStore.get(c) && perClassStore.get(c).meanVec);
+      if (!ready) { showError('請先執行「類別分析」。'); return; }
+      const grid = document.getElementById('targetGrid');
+      for (const file of fileList) {
+        try {
+          const wrapper = document.createElement('div');
+          wrapper.className = 'file-block';
+          const nameEl = document.createElement('div');
+          nameEl.className = 'name';
+          nameEl.textContent = file.name + (file.type ? ` (${file.type})` : '');
+          const prog = createProgressBar('讀取圖片中...');
+          const img = document.createElement('img');
+          img.className = 'thumb';
+          img.style.display = 'none';
+          const actions = createCardActions(wrapper, img, expectedClasses);
+          wrapper.appendChild(nameEl);
+          wrapper.appendChild(prog.container);
+          wrapper.appendChild(img);
+          wrapper.appendChild(actions);
+          grid.appendChild(wrapper);
+
+          const reader = new FileReader();
+          reader.onload = async () => {
+            prog.set(100);
+            img.src = reader.result;
+            img.onload = async () => {
+              img.style.display = 'block';
+              prog.setIndeterminate(true);
+              prog.setLabel('預測中...');
+              const prediction = await model.predict(img);
+              clearResultBlocks(wrapper);
+              if (showClassificationBars) {
+                renderResultBlock(img, prediction, wrapper);
+              }
+
+              // 比對：同類別 或 全部類別
+              const vec = toVector(prediction);
+              const modeSel = document.getElementById('cmpMode');
+              const clsSel = document.getElementById('cmpClass');
+              const top = [...prediction].sort((a,b)=>b.probability-a.probability)[0];
+              const mode = (modeSel && modeSel.value) || 'same';
+              const chosen = (clsSel && clsSel.value) ? clsSel.value : top.className;
+              const comp = document.createElement('div');
+              comp.className = 'result-block';
+              if (mode === 'same') {
+                const cls = chosen;
+                const sim = cosineSim(vec, perClassStore.get(cls).meanVec);
+                comp.innerHTML = `<div class="top">與同類別（${displayName(cls)}）原型的相似度 / 差異</div>`;
+                appendSameClassDiff(comp, cls, sim);
+              } else {
+                // 與全部類別比：將相似度正規化，使總和 = 100%
+                const simsRaw = need.map(cls => ({
+                  cls,
+                  sim: cosineSim(vec, perClassStore.get(cls).meanVec)
+                }));
+                const sum = simsRaw.reduce((a,b)=>a+(b.sim||0),0);
+                const sims = simsRaw.map(x => ({ cls: x.cls, sim: x.sim, pct: sum>0 ? x.sim/sum : 0 }))
+                                     .sort((a,b)=>b.pct-a.pct);
+                comp.innerHTML = '<div class="top">各類別比重（正規化至 100%）</div>';
+                sims.forEach(item => {
+                  const row = document.createElement('div');
+                  row.className = 'prob-row';
+                  const label = document.createElement('div');
+                  label.style.marginBottom = '4px';
+                  label.textContent = `${displayName(item.cls)}：比重 ${(item.pct*100).toFixed(1)}%（原始相似度 ${(item.sim*100).toFixed(1)}%）`;
+                  const outer = document.createElement('div');
+                  outer.className = 'bar-outer';
+                  const inner = document.createElement('div');
+                  inner.className = 'bar-inner';
+                  inner.style.width = Math.round(item.pct * 100) + '%';
+                  inner.style.background = colorForClass(item.cls);
+                  const val = document.createElement('span');
+                  val.className = 'bar-val';
+                  val.textContent = `${(item.pct*100).toFixed(1)}%`;
+                  inner.appendChild(val);
+                  outer.appendChild(inner);
+                  row.appendChild(label);
+                  row.appendChild(outer);
+                  comp.appendChild(row);
+                });
+              }
+              wrapper.appendChild(comp);
+
+              prog.setIndeterminate(false);
+              prog.set(100);
+              prog.setLabel('完成');
+            };
+          };
+          reader.onerror = () => { showError('讀取圖片時發生錯誤。'); prog.setIndeterminate(false); prog.set(0); prog.setLabel('失敗'); };
+          reader.readAsDataURL(file);
+        } catch (err) {
+          console.error(err);
+          showError('目標比對處理時發生錯誤。');
+        }
+      }
+    }
+
+    // 目標拖放支援
+    const targetDrop = document.getElementById('targetDrop');
+    ;['dragenter','dragover'].forEach(evt => {
+      targetDrop.addEventListener(evt, (e) => {
+        if (targetDrop.getAttribute('aria-disabled') === null) {
+          e.preventDefault(); e.stopPropagation(); targetDrop.classList.add('dragover');
+        }
+      });
+    });
+    ;['dragleave','drop'].forEach(evt => {
+      targetDrop.addEventListener(evt, (e) => {
+        if (targetDrop.getAttribute('aria-disabled') === null) {
+          e.preventDefault(); e.stopPropagation(); targetDrop.classList.remove('dragover');
+        }
+      });
+    });
+
+          console.error(err);

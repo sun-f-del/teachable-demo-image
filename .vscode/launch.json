@@ -1,0 +1,67 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Launch Chrome to localhost:8000 (Auto path)",
+      "type": "pwa-chrome",
+      "request": "launch",
+      "url": "http://localhost:8000",
+      "webRoot": "${workspaceFolder}",
+      "preLaunchTask": "Start Python HTTP Server",
+      "userDataDir": "${workspaceFolder}/.vscode/chrome-user-data",
+      "runtimeArgs": [
+        "--remote-debugging-port=9222",
+        "--disable-extensions",
+        "--no-first-run",
+        "--no-default-browser-check"
+      ]
+    },
+    {
+      "name": "Launch Chrome to localhost:8000 (Explicit path)",
+      "type": "pwa-chrome",
+      "request": "launch",
+      "url": "http://localhost:8000",
+      "webRoot": "${workspaceFolder}",
+      "preLaunchTask": "Start Python HTTP Server",
+      "runtimeExecutable": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "userDataDir": "${workspaceFolder}/.vscode/chrome-user-data-explicit",
+      "runtimeArgs": [
+        "--remote-debugging-port=9223",
+        "--disable-extensions",
+        "--no-first-run",
+        "--no-default-browser-check"
+      ]
+    },
+    {
+      "name": "Launch Edge to localhost:8000",
+      "type": "pwa-msedge",
+      "request": "launch",
+      "url": "http://localhost:8000",
+      "webRoot": "${workspaceFolder}",
+      "preLaunchTask": "Start Python HTTP Server",
+      "runtimeExecutable": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+      "userDataDir": "${workspaceFolder}/.vscode/edge-user-data",
+      "runtimeArgs": [
+        "--remote-debugging-port=9224",
+        "--disable-extensions",
+        "--no-first-run",
+        "--no-default-browser-check"
+      ]
+    }
+    ,
+    {
+      "name": "Launch (No Debug) Start Server & Open",
+      "type": "pwa-chrome",
+      "request": "launch",
+      "url": "http://localhost:8000",
+      "webRoot": "${workspaceFolder}",
+      "preLaunchTask": "Start Server And Open",
+      "userDataDir": "${workspaceFolder}/.vscode/no-debug-user-data",
+      "runtimeArgs": [
+        "--disable-extensions",
+        "--no-first-run",
+        "--no-default-browser-check"
+      ]
+    }
+  ]
+}
